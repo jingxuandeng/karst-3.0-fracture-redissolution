@@ -61,6 +61,9 @@ class Pore{
 
 		signed char x;  ///< additional info about pore (if connected to the dissolution pattern)
 		double tmp;		///< temporal informations (info to be printed)
+		bool   rediss_blocked;        ///< (diagnostic) increase of rediss_factor blocked by the only_decrease rule
+		int    rediss_blocked_streak; ///< (diagnostic) number of consecutive time steps the pore has been blocked
+		double rediss_factor; ///< redissolution factor phi in [0,1] (f3 = phi*f3_max), set by Network::update_redissolution_factors() (used by concentration solver and dissolution step)
 
 
 	public:
@@ -84,8 +87,8 @@ class Pore{
 		double local_G_2      (Network* S);      	///< precipitation parameter
 		double local_Da_eff_2 (Network* S);      	///< precipitation parameter
 		double local_G_3      (Network* S);      	///< redissolution parameter
-		double local_Da_eff_3 (Network* S);      	///< redissolution parameter
-		double local_Da_eff_3_tmp (Network* S);		///< redissolution parameter
+		double local_Da_eff_3 (Network* S);      	///< redissolution parameter (with the constraint fo available E mineral. Switch on/off depending on E available)
+		double local_Da_eff_3_tmp (Network* S);		///< redissolution parameter (without the constraint of available E mineral)
 		bool   is_Va_left();						///< return false if there is no Va material left
 		bool   is_Ve_left();						///< return false if there is no Ve material left
 		bool   is_Ve_generated(Network*S);					///< return false if there is no Ve material has been generated
@@ -112,6 +115,8 @@ class Pore{
         std::tuple<double,double>   calculate_d_nbr_direction();
 
         double is_there_precipitation(Network *S);                       ///< checking if precipitation is in the pore: 1-cc>=0 everywhere, 0-noprecipitation
+		double rediss_potential(Network *S, double phi=1);               ///< volume of E redissolved in this pore in one time step with redissolution rate phi*f3 (phi=1: maximal)
+		double rediss_grain_shares(Network *S, double *e);               ///< volume of E each neighbouring grain can give to this pore (e[bG]); returns sum
 		double is_there_redissolution(Network *S);                       ///< checking if redissolution is in the pore: (Todo)xxx everywhere, (Todo)xxx-noredissolution
 };
 

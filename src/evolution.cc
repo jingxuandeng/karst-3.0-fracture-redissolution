@@ -83,8 +83,23 @@ void Network::do_one_euler_step(){
 		dissolve_and_precipitate();
 		}
 	else if (if_precipitation&&if_redissolution) {
+		// Redissolution factors depend on the concentration field and vice versa:
+		// iterate until they are consistent, so that no pore redissolves more E than its grains can give.
+		// After n_free iterations factors can only decrease (guarantees convergence);
+		// a factor kept lower this way is re-evaluated in the next time step.
+		const int n_free = 10, n_max = 50;
+		update_redissolution_factors();   //must be before calculating concentrations
 		calculate_concentration_new(SPECIES_NAME::B);
 		calculate_concentration_new(SPECIES_NAME::C);
+		int n_iter = 0, n_changed = 0;
+		while((n_changed = update_redissolution_factors(n_iter >= n_free)) > 0){
+			calculate_concentration_new(SPECIES_NAME::B);
+			calculate_concentration_new(SPECIES_NAME::C);
+			if(++n_iter >= n_max) break;
+		}
+		if(n_iter>=n_max) cerr<<"WARNING: redissolution factors not converged after "<<n_iter<<" iterations ("<<n_changed<<" pores changing)."<<endl;
+		else if(n_iter>3) cerr<<"Redissolution factors converged after "<<n_iter<<" iterations."<<endl;
+		report_redissolution_blocking();
 		dissolve_and_precipitate_and_redissolve();
 	}
 	else{

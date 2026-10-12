@@ -249,6 +249,8 @@ class Network
  		void calculate_concentration_new(SPECIES_NAME species);                       ///< iterative version of concentration calculation;
         void dissolve();											 ///< change the pore sizes due to the dissolution
 		void dissolve_and_precipitate();							 ///< change the pore sizes due to both dissolution and precipitation
+		int  update_redissolution_factors(bool only_decrease=false);
+		void report_redissolution_blocking();						 ///< (diagnostic) print how much redissolution was blocked by the only_decrease rule						 ///< freeze is_there_redissolution() for all pores at the beginning of the time step
 		void dissolve_and_precipitate_and_redissolve();				 ///< change the pore sizes due to dissolution, precipitation, and redissolution
 		void calculate_pressures_and_flows_smarter(double d_max);    ///< alternative way of calculating pressure and flow field, using d_max: pores larger then d_max do not consume pressure drop but can consume acid :)
 		void calculate_pressures_for_small_d(double d_max);			 ///< part of an alternative way of calculating pressure and flow field, WARNING: must be tested more carefully

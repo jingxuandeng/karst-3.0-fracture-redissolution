@@ -422,7 +422,7 @@ double Network::outlet_c_b_coeff_rediss (Pore *p0){
 	if(p0->q==0 || p0->d == 0) 				 		return 0;    //pores with no flow
 	if(p0->l==l_min)           						return 1;    //no reaction in tiny pore
 	// if(if_track_grains && !(p0->is_Va_left() or p0->is_Ve_left()))      return 1;    //no dissolution if there is no A or E material
-	if(!(p0->is_Va_left()) and p0->is_there_redissolution(this) == 0)      return 1;
+	if(!(p0->is_Va_left()) and p0->rediss_factor == 0)      return 1;
 	if(!p0->is_active)                              return 1;
 
 	double f = p0->local_Da_eff(this);      //effective reaction rate (taking into account both reaction and transversal diffusion)
@@ -496,7 +496,7 @@ double Network::outlet_c_c_1_rediss (Pore *p0){
 
 	if(p0->q==0 || p0->d ==0) return 0;   //pore with no flow
 	// if(!(p0->is_Va_left() or p0->is_Ve_left()))   return 0;   //no contribution if there is no A or E material
-	if(!(p0->is_Va_left()) and p0->is_there_redissolution(this)==0)   return 0;
+	if(!(p0->is_Va_left()) and p0->rediss_factor==0)   return 0;
 	if(p0->l == l_min)        return 0;   //no reaction in tiny grain
     if(!p0->is_active)        return 0;
 
@@ -1000,6 +1000,64 @@ void Network::dissolve_and_precipitate(){
 }
 
 /**
+* This function evaluates is_there_redissolution() (redissolution factor phi in [0,1]) for all pores and stores it in
+* Pore::rediss_factor. is_there_redissolution() depends on the concentration field (also of neighbouring pores) and the
+* concentration field depends on the factors, so this function is iterated together with the concentration solver
+* (see do_one_euler_step). The concentration solver and the dissolution step always use the same stored factors.
+*
+* @param only_decrease if true, factors can only decrease (guarantees convergence of the iteration; at convergence
+*                      no pore redissolves more E than it is entitled to, so no grain is overdrawn)
+* @return number of pores for which the factor has changed (by more than a tolerance)
+* @author Jingxuan Deng
+* @date 10/10/2026 (partial redissolution 11/10/2026)
+*/
+int Network::update_redissolution_factors(bool only_decrease){
+	const double tol = 1e-6;   //changes smaller than tol are ignored (iteration converged)
+	vector<double> factor(NP,0);
+	for(int i=0;i<NP;i++){
+		Pore* p0 = p[i];
+		if(p0->q == 0 || p0->d == 0 || p0->l==l_min || !p0->is_active) continue;
+		if(if_track_grains && !p0->is_Ve_left())                         continue;
+		factor[i] = p0->is_there_redissolution(this);   //evaluated for all pores before any of them is changed
+	}
+	int n_changed = 0;
+	for(int i=0;i<NP;i++){
+		double old = p[i]->rediss_factor;
+		p[i]->rediss_blocked = (only_decrease && factor[i] > old + tol);   //result of the last call is kept (diagnostic)
+		if(p[i]->rediss_blocked)              continue;
+		if(fabs(factor[i] - old) <= tol)      continue;   //not stored: the concentration field was calculated with the old value
+		p[i]->rediss_factor = factor[i];
+		n_changed++;
+	}
+	return n_changed;
+}
+
+/**
+* Diagnostic: reports how much redissolution was blocked by the only_decrease rule in this time step
+* (pores whose factor would increase at the final concentration field) and whether the same pores are
+* blocked in consecutive time steps.
+* Must be called after the iteration of update_redissolution_factors() and before dissolution.
+*
+* @author Jingxuan Deng
+* @date 11/10/2026
+*/
+void Network::report_redissolution_blocking(){
+	int n_blocked = 0, n_on = 0, max_streak = 0, max_streak_pore = -1, n_streak_5 = 0;
+	double V_blocked = 0, V_rediss = 0;
+	for(int i=0;i<NP;i++){
+		Pore* p0 = p[i];
+		double V_now = (p0->rediss_factor > 0) ? p0->rediss_potential(this, p0->rediss_factor) : 0;
+		if(p0->rediss_factor > 0)  {n_on++; V_rediss += V_now;}
+		if(p0->rediss_blocked)     {n_blocked++; V_blocked += p0->rediss_potential(this, p0->is_there_redissolution(this)) - V_now; p0->rediss_blocked_streak++;}
+		else                        p0->rediss_blocked_streak = 0;
+		if(p0->rediss_blocked_streak >= 5) n_streak_5++;
+		if(p0->rediss_blocked_streak > max_streak) {max_streak = p0->rediss_blocked_streak; max_streak_pore = p0->a;}
+	}
+	if(n_blocked>0) cerr<<"REDISS_BLOCK: n_blocked = "<<n_blocked<<" n_on = "<<n_on<<" V_blocked = "<<setprecision(10)<<V_blocked
+	                    <<" V_rediss = "<<V_rediss<<" max_streak = "<<max_streak<<" pore = "<<max_streak_pore<<" n_streak_5 = "<<n_streak_5<<endl;
+}
+
+/**
 * This function update the diameters of all pores due to dissolution, precipitation, and redissolution reactions.
 *
 * @author Jingxuan Deng
@@ -1011,18 +1069,38 @@ void Network::dissolve_and_precipitate_and_redissolve() {
 	//for updating grains volume;
 	if(if_track_grains) for (int i=0;i<NG;i++) {g[i]->tmp=0; g[i]->tmp2=0; g[i]->tmp3=0;}
 
-	for(int i=0;i<NP;i++){ //for each pore...
-
-
+	// Pass 1: compute all diameter changes before any pore diameter is updated.
+	// is_there_redissolution() reads the diameters of neighbouring pores, so updating p->d inside the
+	// same loop would make the rates differ from those used in the concentration solver (mass imbalance).
+	vector<double> dd_plus_v(NP,0), dd_minus_v(NP,0), dd_plus_rediss_v(NP,0);
+	vector<bool>   if_react(NP,false);
+	vector<vector<double> > e_share(NP);   //E each neighbouring grain gives to the pore (see Pore::rediss_grain_shares)
+	vector<double> e_share_tot(NP,0);
+	for(int i=0;i<NP;i++){
 		Pore* p0 = p[i];
 		if (p0->q == 0 || p0->d == 0 || p0->l==l_min)  continue;    //no reaction in tiny grain or in pore with no flow
-		if (p0->d<=d_min && (!(p0->is_Va_left())))     continue;    //no reactions at all in this pore
 		if(!p0->is_active)                             continue;
+		dd_plus_rediss_v[i] = p0->default_dd_plus_rediss(this);
+		if (p0->d<=d_min && (!(p0->is_Va_left())) && dd_plus_rediss_v[i]==0) continue;    //no reactions at all in this pore
+		dd_plus_v[i]  = p0->default_dd_plus (this);
+		dd_minus_v[i] = p0->default_dd_minus(this);
+		if_react[i]   = true;
+		if(dd_plus_rediss_v[i]>0){
+			e_share[i].assign(p0->bG,0);
+			e_share_tot[i] = p0->rediss_grain_shares(this, e_share[i].data());
+		}
+	}
+
+	// Pass 2: apply the changes
+	for(int i=0;i<NP;i++){ //for each pore...
+
+		if(!if_react[i]) continue;
+		Pore* p0 = p[i];
 
 		double d_old    = p0->d;
-		double dd_plus  = p0->default_dd_plus (this);
-		double dd_minus = p0->default_dd_minus(this);
-		double dd_plus_rediss = p0->default_dd_plus_rediss(this);
+		double dd_plus  = dd_plus_v[i];
+		double dd_minus = dd_minus_v[i];
+		double dd_plus_rediss = dd_plus_rediss_v[i];
 		// cerr<<"dd_minus = "<<dd_minus<<". dd_plus_rediss = "<<dd_plus_rediss<<". dd_plus= "<<dd_plus<<"."<<endl;
 
 		//        ///WARNING (FIXME): To linijka dodana dla sprawdzenia hipotezy zakładającej, że rozgałęzianie jest związane z
@@ -1061,12 +1139,16 @@ void Network::dissolve_and_precipitate_and_redissolve() {
 		for(int s=0; s<p0->bG;s++) if(p0->g[s]->Va >0) bG_tmp_A++;
 		for(int s=0; s<p0->bG;s++) if(p0->g[s]->Va >0 or p0->g[s]->Ve >0) bG_tmp_E++;
 		// for(int s=0; s<p0->bG;s++) if((p0->g[s]->Ve+p0->g[s]->tmp2) >0 or (p0->g[s]->tmp2>0 && p0->g[s]->Va >0)) bG_tmp_E2++; // Question 3: do i need to add "or if d_V_E>0", if there is precipitation ongoing in the grain and if previously the grain volume is nozero, then there will be grain E generated for redissolution?
-		for(int s=0; s<p0->bG;s++) if((p0->g[s]->Ve>0 && (p0->g[s]->Ve+p0->g[s]->tmp2)>0) or  (p0->g[s]->Ve<=0 && p0->g[s]->tmp2>0 && p0->g[s]->Va>0)) bG_tmp_E2++;
+		// Redissolution only acts on E that existed at the start of the time step (Ve).
+		// E precipitated in this step (tmp2) becomes available for redissolution in the next step.
+		for(int s=0; s<p0->bG;s++) if(p0->g[s]->Ve>0) bG_tmp_E2++;
 
 		for(int s=0; s<p0->bG;s++) {
 			//looking for grains that connect to this pore
 			if(p0->g[s]->Va > 0)                          p0->g[s]->tmp -=d_V_A/bG_tmp_A; // if A is available in the grain, then reduce the amount of A by the total amount of A in pore divided by total number of grain that consist of A.
-			if((p0->g[s]->Ve>0 && (p0->g[s]->Ve+p0->g[s]->tmp2)>0) or  (p0->g[s]->Ve<=0 && p0->g[s]->tmp2>0 && p0->g[s]->Va>0)) p0->g[s]->tmp3-=d_V_E2/bG_tmp_E2;
+			// redissolved E is taken from grains in proportion to their share, so no grain is overdrawn
+			if(e_share_tot[i]>0)                          p0->g[s]->tmp3-=d_V_E2*e_share[i][s]/e_share_tot[i];
+			else if(p0->g[s]->Ve > 0)                     p0->g[s]->tmp3-=d_V_E2/bG_tmp_E2;
 			// cerr<<"dd_plus_rediss = "<<dd_plus_rediss<<". d_V_E2 = "<<d_V_E2<<". bG_tmp_E2 = "<<bG_tmp_E2<<". tmp3 = "<<p0->g[s]->tmp3<<"."<<endl;
 			if(p0->g[s]->Va > 0 or p0->g[s]->Ve > 0)      p0->g[s]->tmp2+=d_V_E/bG_tmp_E; //Question2: why if there is Ve left in grain then it will precipitate in this grain?
 
@@ -1081,8 +1163,12 @@ void Network::dissolve_and_precipitate_and_redissolve() {
 		//updating Va and Vc (must be done after main dissolution for c_out to be calculated correctly)
 		if(if_track_grains){
 			for (int i=0;i<NG;i++) {g[i]->Va+=g[i]->tmp;   if(g[i]->Va<0) {Va_tot-=g[i]->Va; g[i]->Va = 0;}} // if Va is negative, setting the grain volume to zero. It's a trick. For Ve we cannot use this. Need to think about how to address for redissolution
+			// redissolve first from the old Ve, then add this step's precipitate (tmp2) so it cannot be redissolved in the same step
+			double Ve_clamped = 0;  //E requested by redissolution but not present in the grain (diagnostic)
+			for (int i=0;i<NG;i++) {g[i]->Ve+=g[i]->tmp3;  if(g[i]->Ve<0) {Ve_clamped-=g[i]->Ve; Ve_tot-=g[i]->Ve; g[i]->Ve = 0;}}
 			for (int i=0;i<NG;i++) {g[i]->Ve+=g[i]->tmp2;  if(g[i]->Ve<0) {Ve_tot-=g[i]->Ve; g[i]->Ve = 0;}}
-			for (int i=0;i<NG;i++) {g[i]->Ve+=g[i]->tmp3;  if(g[i]->Ve<0) {Ve_tot-=g[i]->Ve; g[i]->Ve = 0;}} // why not this is not working for redissolution? we seperated precipitation and redissolution. until this step, the tmp2 for precipitation has added into Ve, so we set Ve to 0 because maximum redissolution volume is larger than Ve0+d_V_E
+			double Ve_rediss = 0; for (int i=0;i<NG;i++) Ve_rediss-=g[i]->tmp3;
+			if(Ve_clamped>1e-5*Ve_rediss) cerr<<"WARNING: Redissolution overdrew Ve, clamped volume = "<<setprecision(10)<<Ve_clamped<<" of redissolved volume = "<<Ve_rediss<<"."<<endl;
 			// for (int i=0;i<NG;i++) {g[i]->Ve2+=g[i]->tmp3;  if(g[i]->(Ve2+g[i]->Ve)<0) {Ve_tot2-=g[i]->Ve2; g[i]->Ve2 = g[i]->Ve;}}
 		}
 

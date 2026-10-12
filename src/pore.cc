@@ -8,7 +8,7 @@
 
 Pore::Pore (double dd, double ll, float name, int bb){
 	d = dd; l = ll; a=name; tmp=name; q=0; x=1; bG=bb; c_in=0;
-    is_active = true; is_fracture = false; l0=0;
+    is_active = true; is_fracture = false; l0=0; rediss_factor=0; rediss_blocked=false; rediss_blocked_streak=0;
 	n[0]=NULL; n[1]=NULL;	
 	if(bG>0){
 		g = new Grain*[bG];
@@ -270,97 +270,82 @@ double Pore::is_there_precipitation(Network *S){
     return (1-alpha);
 
 }
-// To do 20250708
-// this function should be value between 0 and 1, value inbetween means we are redissolving that not comes from the equation
 /**
-* This function returns a value between 0 and 1 that control the redissolution process.
+* This function returns the volume of mineral E redissolved in this pore in one time step
+* if the redissolution rate is phi*f3_max (phi=1: maximal redissolution, not limited by available E).
+* It is consistent with default_dd_plus_rediss() and grows monotonically with phi.
+* @param S pointer to the network
+* @param phi redissolution factor in [0,1]
+* @author Jingxuan Deng
+* @date 10/10/2026
+*/
+double Pore::rediss_potential(Network *S, double phi){
+	if(q==0 || d==0 || l<=S->l_min || !is_active || phi<=0) return 0;
+	double f3 = phi*local_Da_eff_3_tmp(S);
+	if(f3==0) return 0;
+	double f1   = local_Da_eff(S);
+	double f1_r = is_Va_left() ? f1 : 0;   //dissolution competing for B (0 if no A left)
+	double g    = local_G(S);
+	return (f3/(f1_r+f3))*(S->dt*S->d0*M_PI*d*l/(2*f1*(1+g)))*S->gamma*calculate_inlet_cb()*(1-exp(-f1_r-f3));
+}
+
+/**
+* This function computes how much E each neighbouring grain can give to this pore in one time step.
+* The E of grain b is divided between its pores proportionally to their redissolution potential:
+* e[b] = Ve_b * potential(this) / sum_{pores i of b} potential(i), so that sum over pores of e[b] = Ve_b.
+* Redissolution taken from grain b in proportion to e[b] therefore never exceeds Ve_b.
+* @param S pointer to the network
+* @param e output table of size bG
+* @return sum of e[b] (total E available to this pore)
+* @author Jingxuan Deng
+* @date 10/10/2026
+*/
+double Pore::rediss_grain_shares(Network *S, double *e){
+	double pot = rediss_potential(S);
+	double e_tot = 0;
+	for (int b = 0; b < bG; ++b) {
+		e[b] = 0;
+		if(pot<=0 || this->g[b]->Ve<=0) continue;
+		double pot_tot_b = 0;
+		for (int pi = 0; pi < this->g[b]->bP; ++pi) pot_tot_b += this->g[b]->p[pi]->rediss_potential(S);
+		if(pot_tot_b>0) e[b] = this->g[b]->Ve * pot/pot_tot_b;
+		e_tot += e[b];
+	}
+	return e_tot;
+}
+
+/**
+* This function returns the redissolution factor phi in [0,1] for the pore (f3 = phi*f3_max).
+* Only E present at the beginning of the time step can be redissolved (E precipitated in this step is
+* redissolved in the next step). The E available to the pore is the sum of its shares of the neighbouring
+* grains (see rediss_grain_shares). phi=1 if the available E covers the maximal redissolution; otherwise
+* phi is chosen so that the pore redissolves exactly the available E (partial redissolution).
 * @param S pointer to the network
 * @author Jingxuan Deng
-* @date 08/07/2025
+* @date 08/07/2025 (partial redissolution 11/10/2026)
 */
 double Pore::is_there_redissolution(Network *S){
-	// cerr<<"running is_there_redissolution..."<<endl;
-	double cc0 = calculate_inlet_cc();
-	double cb0 = calculate_inlet_cb();
-	double f1 = local_Da_eff(S);
-	double f2 = local_Da_eff_2(S);
-	double f3 = local_Da_eff_3_tmp(S);
-	double g = local_G(S);
+	// 1. Total volume of mineral E (present at the beginning of the step) available to this pore
+	vector<double> e(bG,0);
+	double Ve_0 = rediss_grain_shares(S, e.data());
 
-	// 1. Compute initial total volume of mineral E in all grains around the pore
-	double Ve_0= 0;
-	for (int b = 0; b < bG; ++b) {
-		double Ve_b=this->g[b]->Ve;
-		double Ve_diss2_max_tot=0;
-		for (int pi = 0; pi < this->g[b]->bP; ++pi) {
-			auto* pore_i = this->g[b]->p[pi];
-			double cb0_i = pore_i ->calculate_inlet_cb();
-			double f1_i = pore_i ->local_Da_eff(S);
-			double f3_i = pore_i ->local_Da_eff_3_tmp(S);
-			double g_i = pore_i ->local_G(S);
-			double d_i= pore_i ->d;
-			double l_i= pore_i ->l;
+	// 2. Maximal redissolution of mineral E in this step
+	double Ve_diss2_max = rediss_potential(S);
+	if (Ve_diss2_max<=0 || Ve_0<=0) return 0;
 
-			// total maximum amount of mineral E of a grain will be redissolved.
-			double k_ratio=f3_i/(f1_i+f3_i);
-			double time_factor=(S->dt*S->d0*M_PI*d_i*l_i/(2*f1_i*(1+g_i)));
-			double exp_factor=1-exp(-f1_i-f3_i);
-			Ve_diss2_max_tot += 0.5*k_ratio*time_factor*(S->gamma)*cb0_i*exp_factor;
-			// cerr<<"k_ratio= "<<k_ratio<<". time factor= "<<time_factor<<". exp_factor= "<<exp_factor<<". gamma= "<<S->gamma<<". cb0_i= "<<cb0_i<<". Ve_diss2_max_tot= "<<Ve_diss2_max_tot<<endl;
-		}
-		// cerr<<"Ve_diss2_max_tot_final= "<<Ve_diss2_max_tot<<endl;
-		double Ve_diss2_b =0.5*(f3/(f1+f3))*(S->dt*S->d0*M_PI*d*l/(2*f1*(1+g)))*S->gamma*cb0*(1-exp(-f1-f3));
-		// cerr<<"Ve_diss2_b = "<<Ve_diss2_b<<endl;
+	// 3. Enough E: full redissolution
+	double target = Ve_0*(1-1e-12);    //small margin against round-off, so that no grain is overdrawn
+	if (target >= Ve_diss2_max) return 1;
 
-		double w_b = 0;
-		if (Ve_diss2_max_tot>0) w_b = Ve_diss2_b/Ve_diss2_max_tot;
-		Ve_0 +=w_b*Ve_b;
-
-		// cerr<<"w_b= "<<w_b<<" and Ve_b= "<<Ve_b<<endl;
-		// cerr<<"Ve_0= "<<Ve_0<<endl;
+	// 4. Partial redissolution: find phi with rediss_potential(phi) = Ve_0 (bisection, potential is monotonic in phi).
+	//    The lower bound is returned, so the redissolved volume never exceeds the available E.
+	double lo = 0, hi = 1;
+	for (int it = 0; it < 60; it++) {
+		double mid = 0.5*(lo+hi);
+		if (rediss_potential(S, mid) <= target) lo = mid;
+		else                                    hi = mid;
 	}
-
-	// // Compute total available Ve in grain
-	// double Ve_tot=0;
-	// for (int b=0;b<bG;b++) Ve_tot+=this->g[b]->Ve;
-	// cerr<<"Ve_tot= "<<Ve_tot<<endl;
-
-
-	// 2. Compute total volume of mineral E precipitated during this step
-	double Ve_prec_tmp = (S->dt*S->d0*M_PI*d*l/(2*f1*(1+g)))*S->gamma*(cc0*(1-exp(-f1-f3))+(cb0*((f1+f3)*(1-exp(-f2))-f2*(1-exp(-f1-f3)))/(f1+f3-f2)));
-
-	// cerr<<"Ve_prec_tmp = "<<Ve_prec_tmp<<endl;
-
-	// 3. Compute total redissolution of mineral E during this step
-	double Ve_diss2_tmp =(f3/(f1+f3))*(S->dt*S->d0*M_PI*d*l/(2*f1*(1+g)))*S->gamma*cb0*(1-exp(-f1-f3));
-
-	// cerr<<"Ve_diss2_tmp = "<<Ve_diss2_tmp<<endl;
-
-	double alpha = 0;
-	if (Ve_diss2_tmp>0) alpha = (Ve_0+Ve_prec_tmp) / Ve_diss2_tmp;
-
-	// cerr<<"alpha= "<<alpha<<endl;
-
-	// if (alpha>=1) return 1; // normal behavior
-	// else if (alpha==0) return 0;
-	// else if (alpha<0) {cerr<<"ERROR: is_there_redissolution has wrong value."; return 0;}
-	// else return -f1-log(1-((f1+f3)/f3)*(alpha*Ve_diss2_tmp)*(2*f1*(1+g))/(S->dt*S->d0*M_PI*d*l*S->gamma)*(1/cb0));
-
-	double Da_factor=0;
-	// if (alpha>=1) Da_factor=1; // normal behavior
-	// else if (alpha==0) Da_factor= 0;
-	// else if (alpha<0) {cerr<<"ERROR: is_there_redissolution has wrong value."; return 0;}
-	// else {
-	// 	double k_factor=(f3+f1)/f3;
-	// 	double scale_t=(2*f1*(1+g))/(S->dt*S->d0*M_PI*d*l*S->gamma*cb0);
-	// 	Da_factor=-f1-log(1-k_factor*(alpha*Ve_diss2_tmp)*scale_t);
-	// }
-	if (alpha>=1) Da_factor=1; // normal behavior
-	else if (alpha<1 and alpha>=0) Da_factor=0; // no redissolution
-	else  {cerr<<"ERROR: is_there_redissolution has wrong value."; return 0;}
-
-	// cerr<<"Da_factor= "<<Da_factor<<endl;
-	return  Da_factor;
+	return lo;
 }
 
 /**
@@ -431,7 +416,7 @@ double Pore::local_Da_eff_3(Network* S){
 	// }
 
 	// cerr<<"Da3local= "<<Da3local<<endl;
-	Da3local = Da3local * is_there_redissolution(S);
+	Da3local = Da3local * rediss_factor;   // set once per time step in Network::update_redissolution_factors()
 	// cerr<<"Da3local*is_there_redissolution= "<<Da3local<<endl;
 	//
 	// if      (G>0)    return Da3local*(d/S->d0)*(l/S->l0)*(S->q_in_0/fabs(q))*((1+S->G3)/(1+G));
@@ -450,7 +435,7 @@ double Pore::local_Da_eff_3(Network* S){
 }
 
 /**
-* This function returns the local value of Da_eff_3 without constrain (used in determining maximal redissolution volume) parameter for the pore.
+* This function returns the local value of Da_eff_3 without constraint (used in determining maximal redissolution volume) parameter for the pore.
 * @param S pointer to the network
 * @author Jingxuan Deng
 * @date 22/08/2025
@@ -520,13 +505,14 @@ double Pore::default_dd_plus(Network*S){
 
 double Pore::default_dd_plus_rediss(Network*S){
 	// even if E is present, check how much will be redissolved, make sure that this amount is not larger than Ve left, do not have negative volume. check dissolution.cc file, for tracking and checking mineral A
-	if(S->if_track_grains && !is_Ve_left() && !is_Ve_generated(S))  return 0;   //no reaction if there is no E species available
+	if(S->if_track_grains && !is_Ve_left())  return 0;   //no reaction if there is no E left from previous steps (E precipitated in this step is not redissolved until the next step)
 	if(d==0 || q ==0)  return 0;   //pore with no flow
 	if(l<=S->l_min)    return 0;   //no reaction in tiny grain
 
 	//redissolution parameters
 	double f1      = local_Da_eff(S);
 	double f3      = local_Da_eff_3(S); // This Damkoehler number considered all the situation when Ve0+Ve_prec<Ve_diss2_max
+	double f1_r    = is_Va_left() ? f1 : 0; // dissolution rate competing for B (0 if no A left, as in outlet_c_b_coeff_rediss)
 	double g       = local_G(S);
 
 	double c0;
@@ -537,9 +523,9 @@ double Pore::default_dd_plus_rediss(Network*S){
 
 
 	//finding redissolution contribution
-	if      (-f1-f3==0)      dd_plus = 0;
-	else if (S->G3 >=0)  dd_plus = S->gamma*S->dt*(f3/(f1+f3))*c0*(1-exp(-f1-f3))/(1+g)/f1;
-	else        	     dd_plus = S->gamma*S->dt*(f3/(f1+f3))*c0*(1-exp(-f1-f3))/f1/d;
+	if      (f3==0)      dd_plus = 0;
+	else if (S->G3 >=0)  dd_plus = S->gamma*S->dt*(f3/(f1_r+f3))*c0*(1-exp(-f1_r-f3))/(1+g)/f1;
+	else        	     dd_plus = S->gamma*S->dt*(f3/(f1_r+f3))*c0*(1-exp(-f1_r-f3))/f1/d;
 
 
 	// //finding redissolution contribution
@@ -562,7 +548,10 @@ double Pore::default_dd_minus(Network*S){
 
 	if(d==0 || q ==0)  return 0;   //pore with no flow
 	if(l==S->l_min)    return 0;   //no reaction in tiny grain
-	if(d<=S->d_min && (!is_Va_left())) return 0;
+	// pore at d_min with no A: inflowing C passes without precipitating (as in outlet_c_c_2_coeff),
+	// only C produced by redissolution in this pore can precipitate
+	bool at_d_min_no_A = (d<=S->d_min && (!is_Va_left()));
+	if(at_d_min_no_A && !(S->if_redissolution && rediss_factor>0)) return 0;
     if(!is_active)      return 0;
 
 	//dissolution parameters
@@ -574,20 +563,23 @@ double Pore::default_dd_minus(Network*S){
 
 	//redissolution parameters
 	double f3      = S->if_redissolution ? local_Da_eff_3(S) : 0;
-	double f_tot   = f1 + f3;
+	double f1_r    = is_Va_left() ? f1 : 0;   //C is produced by dissolution only if A is left (as in outlet_c_c_1_rediss)
+	double f_tot   = f1_r + f3;               //total rate of C production in the pore
 
 	//precipitation parameters
     double dd_minus = 0; 		//diameter change
     double f2       = local_Da_eff_2(S);
     double c0_c     = calculate_inlet_cc();
     if(S->C_eq!=0)   c0_c     = fmax(0,calculate_inlet_cc());   //irreversible reaction
+    if(at_d_min_no_A) c0_c    = 0;            //inflowing C passes through this pore
 
 
 
 	//finding precipitation contribution
 	if      (f2==0)         dd_minus = 0;
-	else if (f_tot==f2 && is_Va_left())     dd_minus = S->gamma*S->dt/(1+g)/f1*((c0_c + c0)*(1-exp(-f_tot)) -c0*exp(-f_tot)*f_tot);
-	else if (!is_Va_left()) 				dd_minus = S->gamma*S->dt/(1+g)/f1*  c0_c*      (1-exp(-f2));
+	else if (f_tot==f2)                     dd_minus = S->gamma*S->dt/(1+g)/f1*((c0_c + c0)*(1-exp(-f_tot)) -c0*exp(-f_tot)*f_tot);
+	// general formula: precipitation of inflowing C and of C produced at rate f_tot (dissolution + redissolution).
+	// With no A and no redissolution (f_tot=0) it reduces to c0_c*(1-exp(-f2)).
 	else                    				dd_minus = S->gamma*S->dt/(1+g)/f1*(\
 								       	   	   	   c0  * (f_tot*(1-exp(-f2)) - f2*(1-exp(-f_tot)))/(f_tot-f2)+\
 												   c0_c*  (1-exp(-f2)) );
