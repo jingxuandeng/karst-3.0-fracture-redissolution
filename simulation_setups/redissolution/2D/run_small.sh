@@ -5,7 +5,7 @@
 # Run from anywhere:
 #     sh simulation_setups/redissolution/2D/run_small.sh
 #
-# Results go to  <DATA_ROOT>/2D_test/100x200/small_<date_time>/<variant>/
+# Results go to  <DATA_ROOT>/2D_test/50x50/small_<date_time>/<variant>/
 # where DATA_ROOT defaults to a DATA folder next to the PNM code.
 # Override the locations if needed:
 #     DATA_ROOT=/scratch.global/$USER/DATA sh run_small.sh
@@ -30,7 +30,7 @@ echo "data  : $DATA_ROOT"
 CONFIG=$SCRIPT_DIR/config_small.txt
 #CONFIG=$SCRIPT_DIR/config_radial.txt
 
-RUN_DIR=$DATA_ROOT/2D_test/100x100
+RUN_DIR=$DATA_ROOT/2D_test/50x50
 #RUN_DIR=$DATA_ROOT/2D_test/radial
 
 printf "Preparing the simulation...\n\n"
