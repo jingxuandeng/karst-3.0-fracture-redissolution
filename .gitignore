@@ -47,3 +47,6 @@
 *.out.gz
 *.txt.gz
 
+
+# machine-specific build settings (made from make.inc.template)
+make.inc

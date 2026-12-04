@@ -1,0 +1,72 @@
+#==========================================================================
+#  make.inc  --  machine-specific build settings for the PNM code
+#
+#  algorithms/Makefile.template and src/Makefile.template both include
+#  ../make.inc, so this is the ONLY file with paths in it.
+#
+#  How to get a make.inc:
+#    * install_pnm_msi.sh writes it for you, or
+#    * by hand:   cp make.inc.template make.inc   and edit section 1.
+#
+#  make.inc is specific to one machine/account: do NOT commit it
+#  (it is listed in .gitignore).
+#==========================================================================
+
+#---- 1. Where the libraries are installed --------------------------------
+# LIBROOT is the "Libraries" folder made by install_pnm_msi.sh.
+LIBROOT    = /path/to/Libraries
+
+MUMPS_DIR  = $(LIBROOT)/MUMPS_5.6.0
+METIS_DIR  = $(LIBROOT)/metis-5.1.0/install
+SCOTCH_DIR = $(LIBROOT)/scotch_6.0.8
+LAPACK_DIR = $(LIBROOT)/lib
+BLAS_DIR   = $(LIBROOT)/lib
+
+#---- 2. Compilers and system libraries -----------------------------------
+# On MSI the default gcc/g++/gfortran are fine; use the same compilers
+# that built the libraries above.
+CC  = gcc
+CXX = g++
+FC  = gfortran
+AR  = ar
+
+# Folder holding libgfortran (empty = let the compiler find it).
+FORTRAN_LIBDIR =
+FORTRAN_LIBS   = -lgfortran
+# -lz is needed by SCOTCH; -lrt only exists on Linux.
+SYS_LIBS       = -lz -lm -lpthread -lrt
+
+#---- 3. Build type --------------------------------------------------------
+# release : optimised (-O2), use for production runs
+# debug   : -O0 -ggdb with checked STL containers (much slower)
+# Override once with:  make -f Makefile.template BUILD=debug
+BUILD ?= release
+
+#==========================================================================
+#  Everything below is derived from the settings above.
+#  Normally there is no need to edit it.
+#==========================================================================
+MUMPS_INC   = -I$(MUMPS_DIR)/include -I$(MUMPS_DIR)/libseq
+
+# Link order matters for static libraries: users first, providers last.
+MUMPS_LIBS  = -L$(MUMPS_DIR)/lib -ldmumps -lmumps_common -lpord
+ORDER_LIBS  = -L$(METIS_DIR)/lib -lmetis \
+              -L$(SCOTCH_DIR)/lib -lesmumps -lscotch -lscotcherr
+SEQ_LIBS    = -L$(MUMPS_DIR)/libseq -lmpiseq
+LINALG_LIBS = -L$(LAPACK_DIR) -llapack -L$(BLAS_DIR) -lblas
+FORTRAN_LDLIBS = $(if $(strip $(FORTRAN_LIBDIR)),-L$(FORTRAN_LIBDIR)) $(FORTRAN_LIBS)
+
+LDLIBS_MUMPS = $(MUMPS_LIBS) $(ORDER_LIBS) $(SEQ_LIBS) $(LINALG_LIBS) \
+               $(FORTRAN_LDLIBS) $(SYS_LIBS)
+
+ifeq ($(BUILD),debug)
+  COPT   = -O0 -ggdb
+  CXXOPT = -O0 -ggdb -D_GLIBCXX_DEBUG
+else
+  COPT   = -O2
+  CXXOPT = -O2
+endif
+
+CFLAGS   = $(COPT) -Wall $(MUMPS_INC)
+# -w silences the (many) warnings in the code base, as in the old Makefiles.
+CXXFLAGS = -std=c++17 $(CXXOPT) -w $(MUMPS_INC)
