@@ -2,6 +2,7 @@
 #include "network.h"
 #include "printing.h"
 #include "grain.h"
+#include <vector>
 #include <tuple>
 // #define _USE_MATH_DEFINES
 // #include <cmath>
