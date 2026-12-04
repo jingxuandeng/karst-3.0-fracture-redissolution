@@ -1,0 +1,53 @@
+#==========================================================================
+#  src/Makefile.template
+#
+#  Builds the PNM executable  ../bin/karst  (and libalgorithms.a first).
+#
+#  No paths in here: all library locations come from ../make.inc
+#  (see ../make.inc.template).
+#
+#  Usage (from this folder):
+#     make -f Makefile.template -j 8              # optimised build
+#     make -f Makefile.template BUILD=debug       # debug build
+#     make -f Makefile.template clean             # remove src + algorithms objects
+#  After switching BUILD, run "clean" first.
+#==========================================================================
+TOPDIR  := ..
+MAKEINC := $(TOPDIR)/make.inc
+
+ifeq ($(wildcard $(MAKEINC)),)
+  $(error $(MAKEINC) not found. Run install_karst_msi.sh, or: cp make.inc.template make.inc and set LIBROOT)
+endif
+include $(MAKEINC)
+
+ALGDIR  := $(TOPDIR)/algorithms
+INCDIR  := $(TOPDIR)/include
+BINDIR  := $(TOPDIR)/bin
+INCS    := -I$(INCDIR) -I$(ALGDIR)
+
+# Every .cc file in src/ is part of karst (new files are picked up automatically).
+SRC     := $(wildcard *.cc)
+OBJ     := $(SRC:.cc=.o)
+HDRS    := $(wildcard $(INCDIR)/*.h) $(wildcard $(ALGDIR)/*.h)
+ALGLIB  := $(ALGDIR)/libalgorithms.a
+
+.PHONY: all karst clean FORCE
+all: karst
+karst: $(BINDIR)/karst
+
+# Always ask algorithms/ to bring libalgorithms.a (and bin/algorithms) up to date.
+$(ALGLIB): FORCE
+	$(MAKE) -C $(ALGDIR) -f Makefile.template all
+
+$(BINDIR)/karst: $(OBJ) $(ALGLIB) | $(BINDIR)
+	$(CXX) -o $@ $(OBJ) $(ALGLIB) $(LDLIBS_MUMPS)
+
+$(BINDIR):
+	mkdir -p $@
+
+%.o: %.cc $(HDRS) $(MAKEINC)
+	$(CXX) $(CXXFLAGS) $(INCS) -c $< -o $@
+
+clean:
+	rm -f *.o
+	$(MAKE) -C $(ALGDIR) -f Makefile.template clean

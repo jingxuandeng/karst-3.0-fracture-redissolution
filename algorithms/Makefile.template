@@ -1,0 +1,48 @@
+#==========================================================================
+#  algorithms/Makefile.template
+#
+#  Builds  libalgorithms.a  (linked into karst by src/Makefile.template)
+#  and the small test program  ../bin/algorithms.
+#
+#  No paths in here: all library locations come from ../make.inc
+#  (see ../make.inc.template).
+#
+#  Usage (from this folder):
+#     make -f Makefile.template            # build
+#     make -f Makefile.template clean
+#==========================================================================
+TOPDIR  := ..
+MAKEINC := $(TOPDIR)/make.inc
+
+ifeq ($(wildcard $(MAKEINC)),)
+  $(error $(MAKEINC) not found. Run install_karst_msi.sh, or: cp make.inc.template make.inc and set LIBROOT)
+endif
+include $(MAKEINC)
+
+BINDIR  := $(TOPDIR)/bin
+INCS    := -I. -I$(TOPDIR)/include
+HDRS    := $(wildcard *.h)
+
+LIB_OBJ := matrix_solvers.o triangularization.o
+OBJ     := $(LIB_OBJ) main.o
+
+.PHONY: all clean
+all: libalgorithms.a $(BINDIR)/algorithms
+
+libalgorithms.a: $(LIB_OBJ)
+	$(AR) rcs $@ $^
+
+$(BINDIR)/algorithms: $(OBJ) | $(BINDIR)
+	$(CXX) -o $@ $^ $(LDLIBS_MUMPS)
+
+$(BINDIR):
+	mkdir -p $@
+
+%.o: %.c $(HDRS) $(MAKEINC)
+	$(CC) $(CFLAGS) $(INCS) -c $< -o $@
+
+%.o: %.cc $(HDRS) $(MAKEINC)
+	$(CXX) $(CXXFLAGS) $(INCS) -c $< -o $@
+
+clean:
+	rm -f *.o libalgorithms.a
