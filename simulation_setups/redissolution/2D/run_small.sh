@@ -1,34 +1,57 @@
 #! /bin/sh
+#
+# Parameter sweep for the small 2D redissolution test.
+#
+# Run from anywhere:
+#     sh simulation_setups/redissolution/2D/run_small.sh
+#
+# Results go to  <DATA_ROOT>/2D_test/100x200/small_<date_time>/<variant>/
+# where DATA_ROOT defaults to a DATA folder next to the PNM code.
+# Override the locations if needed:
+#     DATA_ROOT=/scratch.global/$USER/DATA sh run_small.sh
+#     KARST=/path/to/bin/karst             sh run_small.sh
+
+# Folder of this script, and the top folder of the PNM code (3 levels up:
+# simulation_setups/redissolution/2D -> repository root).
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+
+KARST=${KARST:-$REPO_ROOT/bin/karst}
+DATA_ROOT=${DATA_ROOT:-$(dirname "$REPO_ROOT")/DATA}
+
+if [ ! -x "$KARST" ]; then
+  echo "karst executable not found: $KARST" >&2
+  echo "Build it first, or run with  KARST=/path/to/bin/karst sh run_small.sh" >&2
+  exit 1
+fi
+echo "karst : $KARST"
+echo "data  : $DATA_ROOT"
+
+CONFIG=$SCRIPT_DIR/config_small.txt
+#CONFIG=$SCRIPT_DIR/config_radial.txt
+
+RUN_DIR=$DATA_ROOT/2D_test/100x100
+#RUN_DIR=$DATA_ROOT/2D_test/radial
 
 printf "Preparing the simulation...\n\n"
 
-#bash ./build.sh
-#if ! bash ./build.sh; then # change the path for build.sh
-#    echo "Problem with compilation."
-#    exit 1
-#fi
-
-cd /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/DATA/2D_test/100x200 || exit
-#cd /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/DATA/2D_test/radial || exit
+mkdir -p "$RUN_DIR" || exit 1
+cd "$RUN_DIR" || exit 1
 
 # Creating proper directory
 current_date_time=$(date +small_%Y_%m_%d_%H_%M_%S)
 
 mkdir "$current_date_time"
 if [ -d "$current_date_time" ]; then
-  echo "Directory '$current_date_time' created successfully."
+  echo "Directory '$RUN_DIR/$current_date_time' created successfully."
 else
   echo "Failed to create directory."
   exit 1
 fi
 
-cd "$current_date_time" || exit
-#mkdir debuging_tmp
-#cd debuging_tmp || exit
+cd "$current_date_time" || exit 1
 
-cp /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/fracture/simulation_setups/redissolution/2D/config_small.txt ./config.txt || exit
-#cp /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/fracture/simulation_setups/redissolution/2D/config_pH_threshold.txt ./config.txt || exit
-#cp /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/fracture/simulation_setups/redissolution/2D/config_radial.txt ./config.txt || exit
+cp "$CONFIG" ./config.txt || exit 1
 
 
 printf "Running the simulation...\n\n"
@@ -53,10 +76,8 @@ do
   (
                 param=Da-$Da-d0-$d0-gamma-$gamma-kappa-$kappa-cut_factor-$kappa2-dyn-1
                 printf "Creating variant: %s\n" "$param"
-                pwd
-                mkdir $param
-                cd    $param || exit
-                rm *.gz *.pdf
+                mkdir "$param"
+                cd    "$param" || exit
                 cp ../config.txt .
 
                 {
@@ -74,12 +95,15 @@ do
 
                 } >> config.txt
 
-                /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/fracture/bin/karst config.txt  >run_output.txt 2>run_errors.txt&
-#                 /Users/jingxuandeng/phd/KRG/research/diss_pre_ML/fracture/bin/karst config.txt
+                "$KARST" config.txt  >run_output.txt 2>run_errors.txt
 
-             )
+             ) &   # each variant runs in parallel
 done
 done
 done
 done
 
+# Keep the script alive until every run has finished.
+# (Needed in a Slurm job: when the job script exits, its runs are killed.)
+wait
+printf "All runs finished: %s\n" "$RUN_DIR/$current_date_time"
