@@ -22,6 +22,7 @@ Network::Network (string input_file_name) {
 	Vx_tot = 0;       //total amount of non reacting species
 	Vx_perc= 0;       // percentage of non reacting species in the system
 	Va1_perc= 0;      // fraction of the initial reactive grain volume that is the less reactive mineral A1
+	Vx_discrete  = false; // if true, grains are entirely X or entirely reactive, instead of every grain being split by Vx_perc
 	Va1_discrete = false; // if true, grains are entirely A or entirely A1, instead of every grain being split by Va1_perc
 	merge_factor = 0.1; //  ratio of actual an initial volume of a grain below the merging will occur
 
@@ -107,6 +108,7 @@ Network::Network (string input_file_name) {
 	pages_saved         = 0;	                  //number of printed pages
 	description_note    = "Default network.";   //title note in ps/pdf files
 	printing_mode       = "debugging";            //printing network style
+	if_print_minerals   = false;                  //if true grains are printed with separate colors for minerals X, A1, A
 	s_save_data         = 50;                    //how often save txt and ps files (later will be automatized)
 	print_diss_factor   = 4;					   //definition of dissolution pattern for printing; only pores with d>d0*print_diss_factor are printed
 	initial_xy          = NULL;                   //initial position of nodes: for printing in grains style
@@ -273,6 +275,7 @@ Network::Network (string input_file_name) {
 	if(if_track_grains){
 		cerr<<"Calculating initial grain volume..."<<endl;
 		if(type_of_topology != "from_file") for(int i=0;i<NG;i++) g[i]->calculate_initial_volume(this);
+		assign_discrete_Vx_grains();    // must come before the A1 assignment: X grains are then skipped there
 		assign_discrete_Va1_grains();
 		calculate_initial_total_Va();
 		calculate_initial_total_Ve();

@@ -65,6 +65,49 @@ void Network::calculate_initial_mean_flow(){   //important for physical paramete
 
 
 /**
+* Discrete version of the inert mineral X: instead of every grain holding a Vx_perc
+* fraction of X (Grain::calculate_initial_volume), whole grains are made of X.
+* Grains are shuffled and greedily turned into pure-X grains until the network-wide
+* X volume reaches Vx_perc of the total solid volume. The remaining grains keep only
+* reactive minerals (A, or A and A1 if Va1_discrete is false). Must be called before
+* assign_discrete_Va1_grains(), which then skips the X grains (they have Va = 0).
+* Does nothing unless Vx_discrete is set.
+*/
+void Network :: assign_discrete_Vx_grains(){
+
+	if(!Vx_discrete || Vx_perc<=0) return;
+
+	vector<int> idx;
+	double V_solid_tot = 0;
+	for(int i=0;i<NG;i++){
+		double V_g = g[i]->Va + g[i]->Va1 + g[i]->Vx;
+		if(V_g>0){ idx.push_back(i); V_solid_tot += V_g; }}
+
+	//Fisher-Yates shuffle so the X grains are not spatially correlated with grain generation order
+	for(int i=(int)idx.size()-1;i>0;i--){
+		int j = rand()%(i+1);
+		int tmp = idx[i]; idx[i] = idx[j]; idx[j] = tmp;
+	}
+
+	double target = Vx_perc*V_solid_tot;
+	double acc = 0;
+	for(int k=0; k<(int)idx.size(); k++){
+		Grain* gi = g[idx[k]];
+		double V_g = gi->Va + gi->Va1 + gi->Vx;
+		if(acc<target){                      // pure X grain
+			acc    += V_g;
+			gi->Vx  = V_g;  gi->Va = 0;  gi->Va1 = 0;}
+		else if(gi->Vx>0){                   // reactive grain: fold any X back into A (only for imported, already mixed grains)
+			double V_r = gi->Va + gi->Va1;
+			if(V_r>0){ gi->Va  += gi->Vx*gi->Va/V_r;  gi->Va1 += gi->Vx*gi->Va1/V_r;}
+			else       gi->Va  += gi->Vx;
+			gi->Vx = 0;}
+	}
+
+	cerr<<"Discrete Vx assignment: target Vx fraction = "<<Vx_perc<<", achieved fraction = "<<acc/V_solid_tot<<endl;
+}
+
+/**
 * This function converts the per-grain fractional split between mineral A and A1
 * (set by Va1_perc in Grain::calculate_initial_volume) into a discrete assignment,
 * where each grain is made entirely of A or entirely of A1. Grains are shuffled and

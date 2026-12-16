@@ -344,7 +344,7 @@ void Network::import_grains_from_file (string in_file_name){
 	}
 
 
-	if(printing_mode == "grains") save_info_about_initial_node_positions ();  //used only for printing ps/pdf files in grain style
+	if(printing_mode == "grains" || printing_mode == "grains_and_diss") save_info_about_initial_node_positions ();  //used only for printing ps/pdf files in grain style
 	NN_max = NN; NP_max = NP; NG_max = NG;
 
 	cerr<<"Information about grains has been imported."<<endl;

@@ -244,6 +244,12 @@ void::Network::read_setup_file(ifstream& fp_setup){
 			Va1_perc = stod(value);
 			cerr<< "Setting Va1_perc = "<<Va1_perc<<endl;}
 
+		else if(name == "Vx_discrete"){
+					if      (value == "true" )   Vx_discrete  = true;
+					else if (value == "false")   Vx_discrete  = false;
+					else                     cerr<<"WARNING: Wrong value of variable Vx_discrete. Set true or false."<<endl;
+					cerr<< "Setting Vx_discrete = "<<Vx_discrete<<endl;}
+
 		else if(name == "Va1_discrete"){
 					if      (value == "true" )   Va1_discrete  = true;
 					else if (value == "false")   Va1_discrete  = false;
@@ -452,6 +458,12 @@ void::Network::read_setup_file(ifstream& fp_setup){
         else if(name == "dyn_k2_c0"){
             dyn_k2_c0 = stod(value);
             cerr<< "Setting dyn_k2_c0 = "<<dyn_k2_c0<<endl;}
+
+        else if(name == "if_print_minerals"){
+			if      (value == "true" )   if_print_minerals  = true;
+			else if (value == "false")   if_print_minerals  = false;
+			else                     cerr<<"WARNING: Wrong value of variable if_print_minerals. Set true or false."<<endl;
+			cerr<< "Setting if_print_minerals = "<<if_print_minerals<<endl;}
 
         else if(name == "if_save_ps"){
 			if      (value == "true" )   if_save_ps  = true;

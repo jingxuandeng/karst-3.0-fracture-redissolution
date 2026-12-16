@@ -232,7 +232,8 @@ void Grain::calculate_initial_volume (Network *S){
 
 // To-do: combine Vx_prec and Va1_prec so that Va_prec=1-Vx_prec-Va1_prec and error message when Vx_prec+Va1_prec>1
 	//updating Vx percentage
-	if(S->Vx_perc > 0){
+	//if Vx_discrete is set, grains are instead assigned entirely to X or to reactive minerals afterwards, in Network::assign_discrete_Vx_grains()
+	if(S->Vx_perc > 0 && !S->Vx_discrete){
 		Vx = S->Vx_perc*Va;
 		Va = (1-S->Vx_perc)*Va;
 	}

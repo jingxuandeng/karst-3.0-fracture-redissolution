@@ -82,6 +82,7 @@ class Network
 		double Vx_tot;      ///< total amount of non reacting
 		double Vx_perc;     ///< percentage of non reacting species
 		double Va1_perc;    ///< fraction of the initial reactive grain volume that is the less reactive mineral A1
+		bool   Vx_discrete;  ///< if true, each grain is made entirely of X or entirely of reactive minerals (instead of splitting every grain by Vx_perc); the network-wide X fraction still matches Vx_perc. With Va1_discrete also true every grain holds only one mineral: A, A1 or X
 		bool   Va1_discrete; ///< if true, each grain is made entirely of A or entirely of A1 (instead of splitting every grain by Va1_perc); the network-wide volume fraction still matches Va1_perc
 		double merge_factor;  ///< ratio of actual an initial volume of a grain below the merging will occur
 
@@ -219,6 +220,7 @@ class Network
 		int pages_tot;				///< total nr of pages in the pictures
 		int pages_saved;			///< number of printed pages
 		string printing_mode;       ///<  printing network style
+		bool   if_print_minerals;   ///< if true, grain-style ps/pdf draws minerals X (gray), A1 and A (colors) as nested triangles sized by their volumes
 		string description_note;    ///< note to be printed in the title of the page, description of current state of simulation
 		double s_save_data;         ///< how often save txt and ps files if <0 save after breaking every n-th level (row)
 		double print_diss_factor;   ///< definition of dissolution pattern for printing; only pores with d>d0*print_diss_factor are printed
@@ -293,6 +295,7 @@ class Network
 // calculating initial properties of the system
 		void calculate_initial_mean_flow();		///< calculate initial mean flow through the system, important for setting Da_eff and G correctly
 		void calculate_initial_d0_and_l0 ();    ///< calculate initial mean pore length and diameter, important for setting Da_eff and G correctly
+		void assign_discrete_Vx_grains();		///< when Vx_discrete is true, reassign grains so each one is entirely X or entirely reactive, matching Vx_perc network-wide
 		void assign_discrete_Va1_grains();		///< when Va1_discrete is true, reassign grains so each one is entirely A or entirely A1, matching Va1_perc network-wide
 		void calculate_initial_total_Va();		///< calculate initial amount of species A, important for mass balance
 		void calculate_initial_total_Ve();		///< calculate initial amount of species E, important for mass balance

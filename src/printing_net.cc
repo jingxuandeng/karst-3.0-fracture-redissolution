@@ -27,10 +27,90 @@ ofstream_ps & operator << (ofstream_ps & stream, Grain &g){
 
 
 
+// Colors used when S.if_print_minerals is true
+static const Kolor color_mineral_X  = Kolor(0.60,0.60,0.60);   // inert mineral X: gray
+static const Kolor color_mineral_A1 = Kolor(0.95,0.55,0.10);   // less reactive mineral A1: orange
+static const Kolor color_mineral_A  = Kolor(0.15,0.35,0.85);   // main reactive mineral A: blue
+static const Kolor color_mineral_E  = Kolor(0.20,0.70,0.20);   // precipitate E: green
+
+/// Draws a grain as nested polygons, one per mineral, from the outside in: E, A, A1, X.
+/// Each polygon is scaled (linearly, as in the original grain style) by the cumulative
+/// volume of itself and all minerals inside it, so the visible ring of each color
+/// grows with the amount of that mineral. The outer size equals the total grain volume.
+ofstream_ps & print_grain_minerals (ofstream_ps & stream, Grain &g, Network &S){
+
+	double V_tot = g.Va + g.Va1 + g.Vx + g.Ve;
+	if(!(V_tot > 0)) return stream;
+
+	const int    n_layers = 4;
+	const double V_layer[n_layers] = {g.Vx, g.Va1, g.Va, g.Ve};               // from inside to outside
+	const Kolor  c_layer[n_layers] = {color_mineral_X, color_mineral_A1, color_mineral_A, color_mineral_E};
+
+	auto clamp01 = [](double f){ if(!(f>=0)) return 0.; return f>1 ? 1. : f; };
+
+	if(g.bN==2){   // pathological grain at the boundary: nested lines
+		Point q1 = g.n[0]->xy, q2 = g.n[1]->xy;
+		if (g.is_lhs) {
+			q1 = q1 + Point(-S.l0 * min(S.d0 * (S.inlet_cut_factor-1),10. * S.H_z), 0);
+			q2 = q2 + Point(-S.l0 * min(S.d0 * (S.inlet_cut_factor-1),10. * S.H_z), 0);}
+		if(!(q1-q2 < S.N_x*2/3.)) return stream;
+		Point p0 = (q1+q2)*(1./2.);  Point p00 = (-1.0)*p0;
+
+		double V_cum[n_layers]; double s=0;
+		for(int k=0;k<n_layers;k++){ s+=V_layer[k]; V_cum[k]=s;}
+		for(int k=n_layers-1;k>=0;k--){
+			if(V_layer[k]<=0) continue;
+			double f = clamp01(V_cum[k]/g.V0/2);
+			// note: named temporaries are needed, f*(a+b) would pick the Point*Point (midpoint) overload
+			Point d_1 = q1 + p00, d_2 = q2 + p00;
+			Point p_1 = f*d_1;  p_1 = p_1 + p0;
+			Point p_2 = f*d_2;  p_2 = p_2 + p0;
+			stream<<"stroke "<<Porek(p_1,p_2,f/3.*S.l0,666,c_layer[k])<<endl;}
+		return stream;}
+
+	if(g.bN<3) return stream;
+
+	int b = g.bN;
+	Point *PP = S.initial_xy[g.a];
+	for (int i=0;i<b;i++) if(PP[i]-PP[(i+1)%b]>max_distance) return stream;
+
+	Point *p  = new Point [b];    // initial node position
+	Point *pp = new Point [b];    // rescaled position
+	Point p0;                     // middle of a grain
+	for (int i=0;i<b;i++) {
+		p[i] = PP[i];
+		if(g.is_lhs) p[i] = p[i] + Point(-S.l0 * min(S.d0 * (S.inlet_cut_factor-1),10.*S.H_z),0);
+		p0 = p0+p[i];}
+	p0 = (1./b)*p0;
+	Point p00 = (-1.)*p0;
+	double V_max = g.calculate_maximal_volume(&S)*S.H_z;
+
+	g.tmp=666; // for not printing the grain labels
+
+	double V_cum[n_layers]; double s=0;
+	for(int k=0;k<n_layers;k++){ s+=V_layer[k]; V_cum[k]=s;}
+
+	for(int k=n_layers-1;k>=0;k--){          // outermost first, inner ones are painted on top
+		if(V_layer[k]<=0) continue;
+		double f = clamp01(V_cum[k]/V_max);
+		for (int i=0;i<b;i++){
+			pp[i] = p[i] + p00;      // named variable: f*(a+b) would pick the Point*Point (midpoint) overload
+			pp[i] = f*pp[i];
+			pp[i] = pp[i] + p0;}
+		if(b==3) stream<<Trojkacik(pp[0],pp[1],pp[2],666,c_layer[k])<<endl;
+		else     stream<<Wielobok (b, pp,g.tmp,c_layer[k])<<endl;}
+
+	delete [] p;
+	delete [] pp;
+	return stream;
+}
+
 ofstream_ps & print_grain_with_scaling (ofstream_ps & stream, Grain &g, Network &S){
 
+	if(S.if_print_minerals) return print_grain_minerals(stream,g,S);
+
     //cerr<<"Printing grain "<<g<<endl;
-    if(g.Va + g.Ve <=0) {
+    if(g.Va + g.Va1 + g.Ve + g.Vx <=0) {
         //cerr<<"WARNING: Empty grain wants to be printed: "<<g<<endl;
         return stream;
     }
@@ -41,10 +121,11 @@ ofstream_ps & print_grain_with_scaling (ofstream_ps & stream, Grain &g, Network 
           //wariant z linia zamiast kropki....
             double color_f = 2.;
 
-            auto color = Kolor(color_f * g.Ve / (g.Va + color_f * g.Ve), 0, g.Va / (g.Va + color_f * g.Ve));
+            double Va_r = g.Va + g.Va1;   // reactive minerals A and A1
+            auto color = Kolor(color_f * g.Ve / (Va_r + color_f * g.Ve), 0, Va_r / (Va_r + color_f * g.Ve));
             //for(int i=0;i<g.bP;i++) if(g.p[i]->is_fracture) color = Kolor(0.1,0.8,0.1);
 
-            double factr = (g.Va + g.Ve + g.Vx)/(g.V0)/2;
+            double factr = (g.Va + g.Va1 + g.Ve + g.Vx)/(g.V0)/2;
             if (factr<0)   factr = 0;
             if (factr>1)   factr = 1;
             if (!(factr>=0)) factr=0;
@@ -79,7 +160,7 @@ ofstream_ps & print_grain_with_scaling (ofstream_ps & stream, Grain &g, Network 
         }
 
 		return stream; }
-	if(g.Va + g.Ve + g.Vx <=0)  return stream;
+	if(g.Va + g.Va1 + g.Ve + g.Vx <=0)  return stream;
 
 	int b = g.bN;
 	Point *PP = S.initial_xy[g.a];
@@ -97,7 +178,7 @@ ofstream_ps & print_grain_with_scaling (ofstream_ps & stream, Grain &g, Network 
         p0 = p0+p[i];}
 	p0 = (1./b)*p0;
 	Point p00 = (-1.)*p0;
-	double factr = (g.Va + g.Ve + g.Vx)/g.calculate_maximal_volume(&S)/S.H_z;  //consider using sqrt?
+	double factr = (g.Va + g.Va1 + g.Ve + g.Vx)/g.calculate_maximal_volume(&S)/S.H_z;  //consider using sqrt?
 	if (factr<0)   factr = 0;
 	if (factr>1)   factr = 1;
 	if (!(factr>=0)) factr=0;
@@ -113,7 +194,7 @@ ofstream_ps & print_grain_with_scaling (ofstream_ps & stream, Grain &g, Network 
 	Kolor color =  Kolor(0.33,0.33,0.33);
 	//fancy color for precipitation
 	double factor = 2;
-	if (S.if_precipitation)  color = Kolor( factor*g.Ve/(g.Va+factor*g.Ve),0,g.Va/(g.Va+factor*g.Ve));
+	if (S.if_precipitation)  color = Kolor( factor*g.Ve/(g.Va+g.Va1+factor*g.Ve),0,(g.Va+g.Va1)/(g.Va+g.Va1+factor*g.Ve));
     //for(int i=0;i<g.bP;i++) if(g.p[i]->is_fracture) color = Kolor(0.1,0.8,0.1);
 
 	if(g.bN==3)  stream<<Trojkacik(pp[0],pp[1],pp[2],666,color)<<endl;
